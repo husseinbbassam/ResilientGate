@@ -262,4 +262,4 @@ Complete docker-compose setup for easy deployment and testing of the entire syst
 
 ## License
 
-This is a demonstration project for educational purposes.
+[MIT](LICENSE)
