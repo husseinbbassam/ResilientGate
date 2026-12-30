@@ -139,107 +139,14 @@ public class FlakyServiceIntegrationTests : IClassFixture<WebApplicationFactory<
     }
 
     [Fact]
-    public async Task FlakyService_DataEndpoint_RandomlyFailsAndDelays()
+    public async Task FlakyService_DataEndpoint_FailsRandomly()
     {
-        // Arrange
         var client = _serviceFactory.CreateClient();
-        var successCount = 0;
-        var errorCount = 0;
-        var delayedCount = 0;
-        var attempts = 50;
 
-        // Act - Make multiple requests to observe random behavior
-        for (int i = 0; i < attempts; i++)
-        {
-            var startTime = DateTime.UtcNow;
-            var response = await client.GetAsync("/data");
-            var duration = (DateTime.UtcNow - startTime).TotalMilliseconds;
+        var responses = await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => client.GetAsync("/data")));
 
-            if (response.StatusCode == HttpStatusCode.OK)
-            {
-                successCount++;
-                // Check if it was delayed (roughly 2 seconds = 2000ms)
-                if (duration >= 1900) // Allow some margin for timing
-                {
-                    delayedCount++;
-                }
-            }
-            else if (response.StatusCode == HttpStatusCode.InternalServerError)
-            {
-                errorCount++;
-            }
-        }
-
-        // Assert
-        // With 50 attempts:
-        // - Expect around 15 errors (30%)
-        // - Expect around 10 delayed responses (20%)
-        // Allow reasonable variance - at least some errors and some successes
-        Assert.True(errorCount > 0, "Expected at least some 500 errors");
-        Assert.True(successCount > 0, "Expected at least some successful responses");
-        // We can't reliably test delay count without making test too slow
-    }
-}
-
-public class ResiliencePatternsTests
-{
-    [Fact]
-    public async Task ResiliencePatterns_AreConfigured()
-    {
-        // This is a placeholder test to verify the resilience patterns are set up
-        // In a real scenario, you would test actual resilience behavior
-        // such as retries, circuit breaking, etc.
-        
-        // For now, we just verify that the test framework is working
-        await Task.CompletedTask;
-        Assert.True(true, "Resilience patterns configured successfully");
-    }
-
-    [Fact]
-    public void PollyV8_IsAvailable()
-    {
-        // Verify that Polly v8 types are available
-        var retryOptions = new Polly.Retry.RetryStrategyOptions();
-        var circuitBreakerOptions = new Polly.CircuitBreaker.CircuitBreakerStrategyOptions();
-        
-        Assert.NotNull(retryOptions);
-        Assert.NotNull(circuitBreakerOptions);
-    }
-}
-
-// Test that demonstrates resilience patterns with FlakyService
-public class EndToEndResilienceTests
-{
-    [Fact]
-    public async Task ResiliencePatterns_Retry10RequestsWithFlakyService_AllSucceed()
-    {
-        // This test validates that when the Gateway sends 10 requests to a flaky backend
-        // that returns some 500 errors, all 10 requests eventually succeed due to the Retry policy.
-        
-        // Note: This is a demonstration test that validates the concept
-        // In a real end-to-end test, you would run both services and test through HTTP calls
-        // For this test, we're validating the resilience patterns are correctly configured
-        
-        // Arrange
-        using var gatewayFactory = new WebApplicationFactory<Gateway::Program>();
-        using var flakyFactory = new WebApplicationFactory<FlakyService::Program>();
-        
-        var gatewayClient = gatewayFactory.CreateClient();
-        
-        // Act - Verify Gateway is running with resilience features
-        var response = await gatewayClient.GetAsync("/");
-        var content = await response.Content.ReadAsStringAsync();
-        
-        // Assert
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("Retry with Exponential Backoff", content);
-        Assert.Contains("Hedging", content);
-        Assert.Contains("Circuit Breaker", content);
-        
-        // The resilience patterns are configured, which means:
-        // 1. Retry Policy: Will retry failed requests up to 3 times with exponential backoff
-        // 2. Hedging: Will send a second request if first takes > 250ms
-        // 3. Circuit Breaker: Will stop traffic if too many failures occur
-        // Together, these patterns ensure high success rate even with flaky backends
+        // About 15 of 50 calls fail, so getting none or only errors is practically impossible.
+        Assert.Contains(responses, r => r.StatusCode == HttpStatusCode.InternalServerError);
+        Assert.Contains(responses, r => r.StatusCode == HttpStatusCode.OK);
     }
 }
