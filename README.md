@@ -1,6 +1,6 @@
 # ResilientGate Project
 
-A high-performance **Reverse Proxy** built with .NET 9 and C# 13, demonstrating advanced **Resilience Patterns** using **YARP** (Yet Another Reverse Proxy) and **Polly v8**.
+A **Reverse Proxy** built with .NET 10, demonstrating **Resilience Patterns** using **YARP** (Yet Another Reverse Proxy) and **Polly v8**.
 
 ## Architecture
 
@@ -8,7 +8,7 @@ The project consists of three main components:
 
 1. **ResilientGate.Gateway**: The main reverse proxy using Microsoft YARP
 2. **ResilientGate.FlakyService**: A sample backend API with configurable failure modes
-3. **ResilientGate.Tests**: Integration tests using WebApplicationFactory
+3. **ResilientGate.Tests**: Integration tests that send requests through the gateway to a real backend
 
 ## Features
 
@@ -19,35 +19,39 @@ The project consists of three main components:
 
 ### ✅ Polly v8 Resilience Pipeline
 
-The Gateway implements a comprehensive resilience pipeline with multiple strategies:
+YARP creates its own HTTP clients, so the pipelines are attached through a custom
+`IForwarderHttpClientFactory` (`Resilience/ResilientForwarderHttpClientFactory.cs`). Each YARP cluster
+gets its own circuit breaker and concurrency limiter. Hedging and retries only apply to `GET` and `HEAD`
+requests without a body, because repeating a `POST` could, for example, place an order twice. YARP's
+health probes skip the pipelines, so they report the real state of the service.
 
 #### 1. **Hedging Strategy**
 - Sends a second request if the first takes longer than 250ms
 - Helps reduce tail latency
-- Configurable for idempotent operations
+- `GET` and `HEAD` only
 - First successful response wins, other is cancelled
 
 #### 2. **Retry Policy**
 - Exponential backoff with jitter
 - Up to 3 retry attempts
 - Initial delay: 500ms
-- Handles transient failures (5xx errors, timeouts)
+- `GET` and `HEAD` only
+- Handles connection failures and the status codes 408, 429 and 5xx
 
 #### 3. **Circuit Breaker**
 - Failure ratio threshold: 50%
-- Minimum throughput: 3 requests
+- Minimum throughput: 10 attempts
 - Sampling duration: 10 seconds
 - Break duration: 30 seconds
-- Prevents cascading failures when backend is down
+- Returns `503` without calling the backend while the circuit is open
 
-#### 4. **Rate Limiter**
-- Concurrency limit: 100 requests
-- Queue limit: 50 requests
-- Protects the Gateway from being overwhelmed
+#### 4. **Concurrency Limiter**
+- 100 concurrent attempts per cluster, 50 more can wait
+- Returns `503` when the queue is full
 
 #### 5. **Timeout**
-- Overall timeout: 30 seconds per request
-- Prevents hanging requests
+- 30 seconds per attempt
+- Returns `504` when the backend does not answer in time
 
 ### ✅ Active Health Checks
 - YARP performs active health checks every 10 seconds
@@ -61,18 +65,13 @@ The Gateway implements a comprehensive resilience pipeline with multiple strateg
 - Configured in YARP transforms
 
 ### ✅ Observability
-- Integrated with .NET metrics via `AddMetrics()`
-- Logs resilience events:
-  - Retry attempts
-  - Circuit breaker state changes
-  - Hedging operations
-  - Rate limit rejections
-  - Timeouts
+- Polly telemetry is enabled: retries, hedging, circuit changes, rejections and timeouts are logged
+  and published as .NET metrics on the `Polly` meter
 
 ## Getting Started
 
 ### Prerequisites
-- .NET 9 SDK or later
+- .NET 10 SDK or later
 - Your favorite IDE (Visual Studio, VS Code, Rider)
 - Docker and Docker Compose (optional, for containerized deployment)
 
@@ -205,8 +204,7 @@ done
 
 ## Technical Stack
 
-- **.NET 9**: Latest .NET runtime
-- **C# 13**: Latest C# language features
+- **.NET 10** (LTS)
 - **YARP 2.3.0**: Microsoft's reverse proxy library
 - **Polly v8**: Resilience and transient-fault-handling library
 - **xUnit**: Testing framework
@@ -217,7 +215,8 @@ done
 ```
 ResilientGate/
 ├── ResilientGate.Gateway/
-│   ├── Program.cs              # Main Gateway with YARP and Polly configuration
+│   ├── Program.cs              # Main Gateway with YARP configuration
+│   ├── Resilience/             # Polly pipelines and the handler that applies them
 │   ├── appsettings.json        # YARP routes and clusters configuration
 │   └── ResilientGate.Gateway.csproj
 ├── ResilientGate.FlakyService/
@@ -225,7 +224,8 @@ ResilientGate/
 │   ├── appsettings.json        # Service configuration
 │   └── ResilientGate.FlakyService.csproj
 ├── ResilientGate.Tests/
-│   ├── IntegrationTests.cs     # Integration tests
+│   ├── IntegrationTests.cs     # Endpoint tests for both services
+│   ├── ResilienceTests.cs      # Retry, hedging and circuit breaker through the gateway
 │   └── ResilientGate.Tests.csproj
 └── ResilientGate.sln
 ```
@@ -235,7 +235,7 @@ ResilientGate/
 This project demonstrates:
 
 1. **YARP Configuration**: How to set up routing, health checks, and transforms
-2. **Polly v8 Syntax**: The new resilience pipeline builder pattern using AddResilienceHandler
+2. **Polly v8 Syntax**: Resilience pipelines, and how to attach them to YARP
 3. **Resilience Strategies**: Combining multiple strategies for robust systems
 4. **Health Checks**: Active and passive health monitoring
 5. **Observability**: Logging and metrics for resilience events
@@ -246,7 +246,7 @@ This project demonstrates:
 ## Features Showcase
 
 ### 🎯 Hedging Policy
-Configured to send a second request after 250ms delay, ensuring low-latency responses even when the backend is slow.
+Sends a second `GET` after 250ms, which hides an occasional slow response.
 
 ### 🔄 Retry with Exponential Backoff
 Automatically retries failed requests up to 3 times with intelligent backoff and jitter to handle transient failures.
